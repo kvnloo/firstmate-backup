@@ -210,7 +210,7 @@ With `state/.afk` absent the daemon lock proves nothing and the strict watcher p
 `bin/fm-watch.sh` touches `state/.last-watcher-beat` at the top of every cycle.
 It touches again at step boundaries through `watcher_checkpoint`: between the items of each per-item step, after the process-event reconcile, and before the terminal wait (`event_wait_or_sleep`).
 The per-item steps are the pane check of each window, each registered state check, each remote secondmate probe, and each pending-reply record.
-A checkpoint touches at most once per `FM_WATCHER_CHECKPOINT_SECS` (default 30), so a cycle shorter than that touches the beacon once, at its top.
+A checkpoint touches at most once per `FM_WATCHER_CHECKPOINT_SECS` (default 30), so a cycle shorter than that checkpoints only at its top.
 The beacon therefore ages with the longest single step the watcher is inside, plus that interval and the poll wait, and not with the whole cycle.
 A cycle grows with the fleet (workers, registered process-event sources, remote secondmates), so a busy home can legitimately spend longer than the grace in one cycle while every step still returns.
 A watcher stuck inside one step reaches no checkpoint, so its beacon still goes stale, the guard still reports it, and the re-arm still evicts it past `FM_WATCHER_STALL_BOUND`.
@@ -223,8 +223,7 @@ That is exactly what a long-poll home (`FM_POLL=300`) hit against the Claude Sto
 
 Every beacon reader therefore derives its default from the configured poll instead of a bare constant.
 `fm_beacon_grace` in `bin/fm-wake-lib.sh` is the single reader entry point, and `fm_poll_derived_grace` beside it owns the `max(300, FM_POLL + 60)` formula.
-Armed and direct watcher launches load the home's `config/watch.env` followed by `config/x-mode.env`, using `FM_CONFIG_OVERRIDE` when supplied.
-Grace and stall-bound readers resolve the same configuration in an isolated shell, including its explicit grace overrides, without changing their own environment.
+Grace and stall-bound readers resolve the same home configuration in an isolated shell, including its explicit grace overrides, without changing their own environment; [Relay (.env)](configuration.md#relay-env) owns which launches load it and in what order.
 The default never drops below the historical 300-second floor for the common short-poll case, but grows with the poll cadence once that cadence would otherwise outrun it.
 Its readers are:
 
