@@ -741,30 +741,21 @@ EOF
 }
 
 test_signal_scan_progress_requires_a_running_watcher() {
-  local dir home out pid i before after age real_stat
+  local dir home out pid i before after age
   dir=$(make_home signal-scan-progress)
   home=$(case_home "$dir")
   out="$dir/watch.out"
-  real_stat=$(command -v stat)
-  mkdir -p "$dir/fakebin"
-  # The scan child's per-record probe: its signature path stats every .status
-  # file several times per record, so counting and delaying only those calls
-  # keeps the sweep observable without slowing the watcher's other stat traffic.
-  cat > "$dir/fakebin/stat" <<'EOF'
+  cat > "$dir/size-reader" <<'EOF'
 #!/usr/bin/env bash
-case "$*" in
-  *.status)
-    printf 'stat\n' >> "$FM_HOME/scan-reads"
-    sleep 1
-    ;;
-esac
-exec "$FM_REAL_STAT" "$@"
+printf 'read\n' >> "$FM_HOME/scan-reads"
+sleep 1
+wc -c < "$1"
 EOF
-  chmod +x "$dir/fakebin/stat"
+  chmod +x "$dir/size-reader"
   for i in {1..30}; do
     printf 'working: scanning fixture\n' > "$home/state/task-$i.status"
   done
-  FM_REAL_STAT="$real_stat" PATH="$dir/fakebin:$PATH" start_slow_cycle_watcher "$home" "$out" 4
+  FM_STATUS_SIZE_READER="$dir/size-reader" start_slow_cycle_watcher "$home" "$out" 4
   pid=$SEED_PID
   i=0
   while [ "$i" -lt 150 ]; do
