@@ -16,6 +16,7 @@
 #   fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--update-branch]
 #     [--expected-head <full-sha>]
 #     [--allow-red <check>]... [--allow-missing <check>] [--allow-no-pipeline]
+#     [--merge-word]
 #     [-- <forge merge flags>]
 #   fm-pr-merge.sh -h | --help
 #
@@ -29,7 +30,7 @@
 # A GitHub merge is refused unless every pre-merge condition holds, each read
 # live at merge time rather than taken from recorded metadata: the pull request
 # is open, not a draft, mergeable, free of conflicts, every unwaived check
-# is green at the exact current head commit, where github_checks_not_green below
+# is green at the exact current head commit, where fm_pr_github_checks_not_green
 # owns what makes a check green and judges each one by its current run, and
 # every unwaived check the forge requires for the base branch has reported at
 # that head. When mergeable is the only failing condition and reads UNKNOWN,
@@ -187,6 +188,16 @@
 # because there is no established translation from a gh/glab-style flag into
 # a Forgejo API field yet.
 #
+# --merge-word merges on the captain's word recorded for this one pull request
+# by bin/fm-merge-word.sh, which owns that record and the watch that invokes
+# this path as soon as the pull request re-tests green. It is GitHub-only and
+# refused beside --allow-red, --allow-missing, --attended-override,
+# --update-branch, and --expected-head, so every ordinary live gate still holds.
+# Under the merge locks, after the live preflight, bin/fm-merge-word.sh verify
+# must accept the verified head as the approved head or a rebase of it; the
+# merge is then persisted with merge authority merge-word, so the merge
+# notification names the word, and the record is removed once the merge lands.
+#
 # Before either forge merge, the task's existing per-task control lock
 # serializes the captain-hold check through the forge command. A still-held or
 # unreadable row refuses before that command, so a captain approval must be
@@ -227,7 +238,7 @@
 # explicit captain instruction and never skips the live green check, the
 # away-record read, or a captain hold.
 #
-# Usage: fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--update-branch] [--expected-head <full-sha>] [--allow-red <check-name>]... [--allow-missing <check-name>] [--allow-no-pipeline] [-- <extra forge merge args>]
+# Usage: fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--update-branch] [--expected-head <full-sha>] [--allow-red <check-name>]... [--allow-missing <check-name>] [--allow-no-pipeline] [--merge-word] [-- <extra forge merge args>]
 #
 # On GitLab, this script confirms the MR is actually merged before reporting it;
 # an auto-merge-queued or unconfirmed request leaves the poll armed and records
@@ -307,6 +318,7 @@ shift 2
 ATTENDED_OVERRIDE=false
 UPDATE_BRANCH=false
 ALLOW_NO_PIPELINE=false
+MERGE_WORD=false
 ALLOW_RED=()
 ALLOW_MISSING=()
 EXPECTED_HEAD=
@@ -368,6 +380,14 @@ while [ "$#" -gt 0 ]; do
       echo "error: --allow-no-pipeline takes no value" >&2
       exit 2
       ;;
+    --merge-word)
+      MERGE_WORD=true
+      shift
+      ;;
+    --merge-word=*)
+      echo "error: --merge-word takes no value" >&2
+      exit 2
+      ;;
     --expected-head)
       if [ -n "$EXPECTED_HEAD" ]; then
         echo "error: --expected-head may be specified only once" >&2
@@ -390,6 +410,18 @@ while [ "$#" -gt 0 ]; do
     *) break ;;
   esac
 done
+if [ "$MERGE_WORD" = true ]; then
+  if [ "$PROVIDER" != github ]; then
+    echo "error: --merge-word applies only to GitHub" >&2
+    exit 2
+  fi
+  if [ "${#ALLOW_RED[@]}" -gt 0 ] || [ "${#ALLOW_MISSING[@]}" -gt 0 ] \
+    || [ "$ATTENDED_OVERRIDE" = true ] || [ "$UPDATE_BRANCH" = true ] \
+    || [ -n "$EXPECTED_HEAD" ]; then
+    echo "error: --merge-word merges only a green, current pull request; it cannot be combined with --allow-red, --allow-missing, --attended-override, --update-branch, or --expected-head" >&2
+    exit 2
+  fi
+fi
 if [ "$UPDATE_BRANCH" = true ] && [ "$PROVIDER" != github ]; then
   echo "error: --update-branch applies only to GitHub" >&2
   exit 2
@@ -1069,87 +1101,6 @@ forgejo_default_merge_style() {
   esac
 }
 
-# Every GitHub check that is not green in the given live pull-request JSON, one
-# name per line. An entry is green when it is a status context whose state is
-# SUCCESS, or a check run that completed with SUCCESS, NEUTRAL, or SKIPPED (so
-# a pending check is not green either). Exits nonzero when the rollup cannot be
-# read, so a malformed answer is a failed read and never an empty red set.
-#
-# The rollup can hold several runs of one check name at the same head, because
-# GitHub cancels a pull request's in-flight run when the base branch advances
-# and re-triggers it; the cancelled run stays in the rollup beside the passing
-# re-run. A check is therefore judged by its current run rather than by any run
-# that a later one superseded, which is what makes this agree with GitHub's own
-# CLEAN mergeStateStatus instead of refusing a pull request GitHub considers
-# mergeable.
-#
-# Supersession applies only among check runs with the same reported name. A
-# name is dropped from the red set only when every non-green run is COMPLETED,
-# has a whole-second UTC startedAt, and started strictly before a green run.
-# Status contexts are never grouped or superseded, and every non-green one is
-# reported independently. A still-running, queued, undated, or tied check run
-# stays red. A name whose runs are all green needs no timestamp, while a name
-# with no green run stays red.
-#
-# The reported name is also what --allow-red matches. An unnamed check run is
-# grouped alone and can neither supersede nor be superseded, because unrelated
-# unnamed checks must not be treated as one.
-github_checks_not_green() {
-  local json=$1
-  printf '%s' "$json" | jq -r --argjson settled_only "${2:-false}" '
-    def settled_at:
-      if type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
-      then . else null end;
-    if (.statusCheckRollup | type) != "array" then error("no check rollup") else . end
-    | [ .statusCheckRollup
-        | to_entries[]
-        | .key as $i
-        | .value
-        | select($settled_only == false or
-            (if .__typename == "CheckRun" then .status == "COMPLETED"
-             else .state != "PENDING" and .state != "EXPECTED" end))
-        | if .__typename == "CheckRun" then
-            {
-              kind: "check_run",
-              name: (.name // ""),
-              completed: (.status == "COMPLETED"),
-              ok: (.status == "COMPLETED" and (.conclusion == "SUCCESS" or .conclusion == "NEUTRAL" or .conclusion == "SKIPPED")),
-              at: (.startedAt | settled_at)
-            }
-            | . + {group: (if .name == "" then ["", $i] else [.name, -1] end)}
-          else
-            {kind: "status_context", name: (.context // ""), ok: (.state == "SUCCESS")}
-          end
-      ]
-    | . as $entries
-    | (
-        ($entries[]
-          | select(.kind == "status_context" and (.ok | not))
-          | .name
-        ),
-        ($entries
-          | [.[] | select(.kind == "check_run")]
-          | group_by(.group)[]
-          | {
-              name: .[0].name,
-              reds: [.[] | select(.ok | not)],
-              newest_green: ([.[] | select(.ok) | .at | select(. != null)] | max)
-            }
-          | select(
-              (.reds | length) > 0
-              and (
-                .newest_green == null
-                or any(.reds[]; (.completed | not) or .at == null)
-                or ([.reds[] | .at] | max) >= .newest_green
-              )
-            )
-          | .name
-        )
-      )
-    | if . == "" then "(unnamed check)" else . end
-  ' 2>/dev/null || return 1
-}
-
 # Pre-merge conditions from a live PR view, base requirements, and head producers.
 # Sets FM_PR_MERGE_HEAD to the verified head on success. Returns 3, rather than
 # the usual 1, when mergeable=UNKNOWN is the only failing condition, so the
@@ -1209,12 +1160,12 @@ FIELDS
   fi
   FM_PR_GITHUB_LIVE_HEAD=$live_head
   [ "$merge_state" != BEHIND ] || FM_PR_GITHUB_BEHIND=true
-  if ! red=$(github_checks_not_green "$json"); then
+  if ! red=$(fm_pr_github_checks_not_green "$json"); then
     echo "error: could not read the GitHub pull request state before merging" >&2
     return 1
   fi
   # Reuse current-run supersession when separating settled failures from waits.
-  if ! failed=$(github_checks_not_green "$json" true); then
+  if ! failed=$(fm_pr_github_checks_not_green "$json" true); then
     echo "error: could not read the GitHub pull request checks before merging" >&2
     return 1
   fi
@@ -1932,6 +1883,13 @@ case "$PROVIDER" in
     require_current_away_authority || away_status=$?
     [ "$away_status" -eq 0 ] || exit "$away_status"
     refuse_github_queue_while_away || exit 2
+    if [ "$MERGE_WORD" = true ]; then
+      if ! "$SCRIPT_DIR/fm-merge-word.sh" verify "$ID" "$URL" "$FM_PR_MERGE_HEAD"; then
+        echo "error: refusing to merge $URL: the captain's recorded merge word does not cover head $FM_PR_MERGE_HEAD; nothing was merged" >&2
+        exit 1
+      fi
+      FM_PR_MERGE_AUTHORITY=merge-word
+    fi
     if [ "$FM_PR_GITHUB_BEHIND" = true ]; then
       if [ "$UPDATE_BRANCH" != true ]; then
         echo "error: $URL is behind its base; updating its source branch requires explicit --update-branch consent on this authorized merge request (the update remains if new checks prevent merging)" >&2
@@ -1971,6 +1929,10 @@ case "$PROVIDER" in
     if [ "$FM_PR_GITHUB_MERGED" = true ]; then
       printf 'verified: %s is merged (state=%s, merged=%s, isInMergeQueue=%s)\n' \
         "$URL" "$FM_PR_GITHUB_STATE" "$FM_PR_GITHUB_MERGED" "$FM_PR_GITHUB_QUEUED"
+      if [ "$MERGE_WORD" = true ]; then
+        "$SCRIPT_DIR/fm-merge-word.sh" clear "$ID" \
+          || printf 'actionable: merged %s but could not remove its merge-word record\n' "$URL" >&2
+      fi
     elif [ "$FM_PR_GITHUB_QUEUED" = true ]; then
       printf 'verified: %s is queued (state=%s, merged=%s, isInMergeQueue=%s)\n' \
         "$URL" "$FM_PR_GITHUB_STATE" "$FM_PR_GITHUB_MERGED" "$FM_PR_GITHUB_QUEUED"

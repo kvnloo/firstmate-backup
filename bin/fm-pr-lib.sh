@@ -363,6 +363,108 @@ fm_pr_number_from_branch() {  # <worktree> <branch> [open|closed|all]
   printf '%s' "$n"
 }
 
+# fm_pr_github_files_at_head <owner> <repo> <number> <head-sha>: print one
+# JSON document {"changed_files": <n>, "files": [...]} holding the pull
+# request's changed-file count and its complete changed-file list as the forge's
+# pulls/<n>/files endpoint reports it against the merge base (filename, status,
+# previous_filename, patch). The read counts only while the pull request's head
+# is <head-sha> both before and after it, so the list describes that head.
+# Returns 1, printing nothing, when a read fails or the head moved; a list
+# shorter than changed_files (the endpoint's cap) is the caller's to judge.
+fm_pr_github_files_at_head() {
+  local owner=$1 repo=$2 number=$3 head=$4 before after expected files
+  before=$(gh api "repos/$owner/$repo/pulls/$number" --jq '.head.sha' 2>/dev/null) || return 1
+  [ "$before" = "$head" ] || return 1
+  expected=$(gh api "repos/$owner/$repo/pulls/$number" --jq '.changed_files' 2>/dev/null) || return 1
+  case "$expected" in ''|*[!0-9]*) return 1 ;; esac
+  files=$(gh api --paginate "repos/$owner/$repo/pulls/$number/files?per_page=100" 2>/dev/null) || return 1
+  after=$(gh api "repos/$owner/$repo/pulls/$number" --jq '.head.sha' 2>/dev/null) || return 1
+  [ "$after" = "$head" ] || return 1
+  printf '%s' "$files" | jq -cs --argjson expected "$expected" \
+    '{changed_files: $expected, files: (map(if type == "array" then . else error("not a file list") end) | add // [])}' 2>/dev/null
+}
+
+# Every GitHub check that is not green in the given live pull-request JSON, one
+# name per line. An entry is green when it is a status context whose state is
+# SUCCESS, or a check run that completed with SUCCESS, NEUTRAL, or SKIPPED (so
+# a pending check is not green either). Exits nonzero when the rollup cannot be
+# read, so a malformed answer is a failed read and never an empty red set.
+#
+# The rollup can hold several runs of one check name at the same head, because
+# GitHub cancels a pull request's in-flight run when the base branch advances
+# and re-triggers it; the cancelled run stays in the rollup beside the passing
+# re-run. A check is therefore judged by its current run rather than by any run
+# that a later one superseded, which is what makes this agree with GitHub's own
+# CLEAN mergeStateStatus instead of refusing a pull request GitHub considers
+# mergeable.
+#
+# Supersession applies only among check runs with the same reported name. A
+# name is dropped from the red set only when every non-green run is COMPLETED,
+# has a whole-second UTC startedAt, and started strictly before a green run.
+# Status contexts are never grouped or superseded, and every non-green one is
+# reported independently. A still-running, queued, undated, or tied check run
+# stays red. A name whose runs are all green needs no timestamp, while a name
+# with no green run stays red.
+#
+# The reported name is also what bin/fm-pr-merge.sh's --allow-red matches. An unnamed check run is
+# grouped alone and can neither supersede nor be superseded, because unrelated
+# unnamed checks must not be treated as one.
+fm_pr_github_checks_not_green() {  # <pull-request-json> [settled-only]
+  local json=$1
+  printf '%s' "$json" | jq -r --argjson settled_only "${2:-false}" '
+    def settled_at:
+      if type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
+      then . else null end;
+    if (.statusCheckRollup | type) != "array" then error("no check rollup") else . end
+    | [ .statusCheckRollup
+        | to_entries[]
+        | .key as $i
+        | .value
+        | select($settled_only == false or
+            (if .__typename == "CheckRun" then .status == "COMPLETED"
+             else .state != "PENDING" and .state != "EXPECTED" end))
+        | if .__typename == "CheckRun" then
+            {
+              kind: "check_run",
+              name: (.name // ""),
+              completed: (.status == "COMPLETED"),
+              ok: (.status == "COMPLETED" and (.conclusion == "SUCCESS" or .conclusion == "NEUTRAL" or .conclusion == "SKIPPED")),
+              at: (.startedAt | settled_at)
+            }
+            | . + {group: (if .name == "" then ["", $i] else [.name, -1] end)}
+          else
+            {kind: "status_context", name: (.context // ""), ok: (.state == "SUCCESS")}
+          end
+      ]
+    | . as $entries
+    | (
+        ($entries[]
+          | select(.kind == "status_context" and (.ok | not))
+          | .name
+        ),
+        ($entries
+          | [.[] | select(.kind == "check_run")]
+          | group_by(.group)[]
+          | {
+              name: .[0].name,
+              reds: [.[] | select(.ok | not)],
+              newest_green: ([.[] | select(.ok) | .at | select(. != null)] | max)
+            }
+          | select(
+              (.reds | length) > 0
+              and (
+                .newest_green == null
+                or any(.reds[]; (.completed | not) or .at == null)
+                or ([.reds[] | .at] | max) >= .newest_green
+              )
+            )
+          | .name
+        )
+      )
+    | if . == "" then "(unnamed check)" else . end
+  ' 2>/dev/null || return 1
+}
+
 # The one reading of a GitHub pull request's draft state. Prints "true" or
 # "false" for a boolean isDraft and nothing for anything else, so a caller can
 # tell a positive draft from an unreadable payload. bin/fm-pr-merge.sh refuses
