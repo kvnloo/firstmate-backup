@@ -1168,7 +1168,7 @@ verify_entry_durable() {  # <origin-or-empty> <entry>; prints "<id> <how> <origi
 
 command_hold() {
   local id=${1:-} title='' reason='' repo='' origin='' until='' show state existing_title body='' hold_kind hold_set occurrence
-  local existing_hold_kind='' existing_held='' preserve_hold_set=0 stored_reason original_body='' hold_status=0
+  local existing_hold_kind='' existing_held='' preserve_hold_set=0 stored_reason original_body='' hold_status=0 pr_linked=0
   [ "$#" -ge 1 ] || { usage >&2; exit 2; }
   shift
   while [ "$#" -gt 0 ]; do
@@ -1278,8 +1278,10 @@ command_hold() {
   if [ -n "$origin" ]; then
     write_hold_origin "$id" "$(show_field "$show" body)" "$origin" || exit $?
   fi
-  if [ -f "$CONFIG/hold-pr-settle" ]; then
-    "$SCRIPT_DIR/fm-contributions.sh" arm --if-owned >/dev/null \
+  case "$(show_field_value "$show" links)" in *'/pull/'*) pr_linked=1 ;; esac
+  [ ! -f "$DATA/$id/contributions.json" ] || pr_linked=1
+  if [ "$pr_linked" = 1 ] && [ -f "$CONFIG/hold-pr-settle" ]; then
+    "$SCRIPT_DIR/fm-contributions.sh" arm >/dev/null \
       || printf 'fm-captain-hold: contribution observation could not be re-armed for %s\n' "$id" >&2
   fi
   printf '%s\n' "$id"
@@ -1928,7 +1930,7 @@ command_pr_policy() {
     --arg fingerprint "$fingerprint" --argjson occurrence "$occurrence" \
     '{schema:"fm-hold-pr.v1",task:$task,url:$url,on:$on,action:$action,fingerprint:$fingerprint,occurrence:$occurrence}' > "$tmp"
   mv -f -- "$tmp" "$dir/hold-pr-policy.json"
-  "$SCRIPT_DIR/fm-contributions.sh" arm --if-owned >/dev/null \
+  "$SCRIPT_DIR/fm-contributions.sh" arm >/dev/null \
     || printf 'fm-captain-hold: contribution observation could not be re-armed for %s\n' "$id" >&2
   printf 'pr-policy: %s %s %s %s\n' "$id" "$url" "$event" "$action"
 }
