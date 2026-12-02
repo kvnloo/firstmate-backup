@@ -207,7 +207,7 @@
 # while some owned contribution still needs a poll and otherwise unregisters
 # the check. A supported URL needs no poll once its saved observation is merged
 # or closed and its record carries no error or pending signal, unless
-# config/hold-pr-settle is on and a live captain hold still links to it.
+# config/hold-pr-settle is on and an open captain hold still links to it.
 # An unobserved supported URL, or any record carrying an error or pending
 # signal, keeps the check armed; an unreadable record arms it unconditionally.
 # jq_lib receives literal jq programs, not shell expressions.
@@ -949,7 +949,7 @@ arm() {
                   or $rec.observation == null
                   or ($rec.observation.state | IN("merged","closed") | not)
                   or ($hold_settle and any(($input[0].backlog.records // [])[];
-                       .structured and .hold_bucket == "live"
+                       .structured and .hold_bucket != null
                        and (.id == $k.task or ((.links // []) | index($k.url)) != null)))
                 )
               )
