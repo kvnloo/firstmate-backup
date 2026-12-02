@@ -1278,6 +1278,10 @@ command_hold() {
   if [ -n "$origin" ]; then
     write_hold_origin "$id" "$(show_field "$show" body)" "$origin" || exit $?
   fi
+  if [ -f "$CONFIG/hold-pr-settle" ]; then
+    "$SCRIPT_DIR/fm-contributions.sh" arm --if-owned >/dev/null \
+      || printf 'fm-captain-hold: contribution observation could not be re-armed for %s\n' "$id" >&2
+  fi
   printf '%s\n' "$id"
 }
 
@@ -1924,6 +1928,8 @@ command_pr_policy() {
     --arg fingerprint "$fingerprint" --argjson occurrence "$occurrence" \
     '{schema:"fm-hold-pr.v1",task:$task,url:$url,on:$on,action:$action,fingerprint:$fingerprint,occurrence:$occurrence}' > "$tmp"
   mv -f -- "$tmp" "$dir/hold-pr-policy.json"
+  "$SCRIPT_DIR/fm-contributions.sh" arm --if-owned >/dev/null \
+    || printf 'fm-captain-hold: contribution observation could not be re-armed for %s\n' "$id" >&2
   printf 'pr-policy: %s %s %s %s\n' "$id" "$url" "$event" "$action"
 }
 

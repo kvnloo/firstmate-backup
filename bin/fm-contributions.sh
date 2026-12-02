@@ -203,6 +203,7 @@
 #
 # arm registers the existing authenticated custom-check path. Startup and PR
 # registration call it; when filing a linked upstream issue, call arm as well.
+# Captain holds and PR settlement policies re-arm through the --if-owned form.
 # arm --if-owned is the startup form: with no unreadable record, it arms only
 # while some owned contribution still needs a poll and otherwise unregisters
 # the check. A supported URL needs no poll once its saved observation is merged
