@@ -203,6 +203,13 @@
 #
 # arm registers the existing authenticated custom-check path. Startup and PR
 # registration call it; when filing a linked upstream issue, call arm as well.
+# arm --if-owned is the startup form: with no unreadable record, it arms only
+# while some owned contribution still needs a poll and otherwise unregisters
+# the check. A supported URL needs no poll once its saved observation is merged
+# or closed and its record carries no error or pending signal, unless
+# config/hold-pr-settle is on and a live captain hold still links to it.
+# An unobserved supported URL, or any record carrying an error or pending
+# signal, keeps the check armed; an unreadable record arms it unconditionally.
 # jq_lib receives literal jq programs, not shell expressions.
 # shellcheck disable=SC2016
 set -eu
@@ -926,8 +933,28 @@ arm() {
   acquire
   if [ "${1:-}" = --if-owned ]; then
     get_input; read_saved
-    if [ "$ERRORS" -eq 0 ] && ! jq_lib -ne --slurpfile input "$TMP/input.json" \
-      --slurpfile saved "$TMP/saved.json" 'known($input[0];$saved[0]) | length > 0' >/dev/null; then
+    if [ "$ERRORS" -eq 0 ] && ! jq_lib -ne \
+      --argjson hold_settle "$([ -e "$CONFIG/hold-pr-settle" ] && printf true || printf false)" \
+      --slurpfile input "$TMP/input.json" \
+      --slurpfile saved "$TMP/saved.json" '
+        known($input[0];$saved[0])
+        | any(
+            . as $k
+            | ([$saved[0][] | select(.task == $k.task) | .records[] | select(.url == $k.url)] | first) as $rec
+            | ($rec != null and ($rec.error != null or (($rec.pending // []) | length) > 0))
+              or (
+                ($k.url | supported_url)
+                and (
+                  $rec == null
+                  or $rec.observation == null
+                  or ($rec.observation.state | IN("merged","closed") | not)
+                  or ($hold_settle and any(($input[0].backlog.records // [])[];
+                       .structured and .hold_bucket == "live"
+                       and (.id == $k.task or ((.links // []) | index($k.url)) != null)))
+                )
+              )
+          )' >/dev/null; then
+      "$SCRIPT_DIR/fm-check-unregister.sh" contributions >/dev/null 2>&1 || true
       return 0
     fi
   fi
