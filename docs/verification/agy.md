@@ -50,9 +50,29 @@ The binary's Linux command sandbox re-executes its jail init through `/proc/self
 `exe` is generic, so that name alone does not identify agy.
 One rule, owned by `bin/fm-agy-process-lib.sh` and used by `bin/fm-harness.sh`, `bin/fm-session-lock-lib.sh`, and `bin/fm-agent-process-lib.sh`: process name `agy` or `antigravity` is agy; process name `exe` is agy only when argv[0] has the basename `agy` or sits under a path component named exactly `antigravity-cli`.
 A bare `exe` with no argv[0] is never agy.
-The init's lifetime and the visibility of its parent have not been observed live: the `exe` shape is known only from the binary's strings, so it is not known whether one init lives for the whole session or for a single command.
-The session lock therefore does not anchor on an `exe` init while an `agy` or `antigravity` process is its direct parent; it anchors on that parent, the pid it used before `exe` was recognized, and falls back to the init only when no agy parent is visible.
+The session lock does not anchor on an `exe` init while an `agy` or `antigravity` process is its direct parent; it anchors on that parent, the pid it used before `exe` was recognized, and falls back to the init only when no agy parent is visible.
 `tests/fm-agy-harness.test.sh` pins these shapes and the rejection of unrelated `exe` and `antigravityd` processes.
+
+### The sandbox init observed live (2026-12-08, agy 1.5.25, Linux x64)
+
+Real agy run with `--sandbox --print`, from a mise-shaped install path containing a space and again through a symlink to `/usr/bin/agy`, executing a tool command that printed its own process chain:
+
+```
+45 comm=bash argv0=bash
+1  comm=exe  argv0=<tmp>/home/John Doe/.local/share/mise/installs/antigravity-cli/1.5.25/antigravity.<n>.old
+```
+
+With `--sandbox`, the tool command runs in a PID namespace whose pid 1 is the jail init: process name `exe`, argv[0] the resolved binary path (`/usr/bin/agy` when started through that symlink), and no `agy` or `antigravity` parent visible from inside.
+`bin/fm-harness.sh` run from that command prints `agy`.
+Without `--sandbox`, the tool command's ancestor is the `antigravity` process itself and no `exe` init appears.
+Whether one init serves a whole session or a single command was not measured.
+
+Known limitation: the session-lock walk from inside a sandboxed command has only the init to anchor on, so it prints the namespace-local pid `1`.
+That pid names a different process outside the namespace, so a lock written from inside a sandboxed command would record a pid that host-side readers resolve to the host's init.
+The walk-past-`exe` rule above applies only where an agy parent is visible, which this sandbox shape never offers.
+The `.<n>.old` suffix is agy's self-update renaming the running binary; the argv[0] still sits under `antigravity-cli`.
+This limitation predates the argv[0] rule: in the `/usr/bin/agy` run the walk anchored on pid `1` before the rule existed, and the rule extends the same anchor to an install under a path containing a space, where the walk previously found no harness at all.
+Handling a namespace-local anchor differently is not implemented.
 
 ## Launch: positional prompt-interactive with auto-submit
 
