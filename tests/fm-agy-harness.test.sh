@@ -127,9 +127,9 @@ test_agy_ancestry_detects_the_antigravity_binary_and_sandbox_init() {
   [ "$out" = agy ] \
     || fail "a sandbox init (comm=exe, argv0=.../antigravity) under a spaced install path must be detected as agy, got '$out'"
 
-  out=$(agy_harness_under /usr/local/bin/agy "$dir/antigravity")
+  out=$(agy_harness_under /usr/local/bin/agy "$dir/exe")
   [ "$out" = agy ] \
-    || fail "comm=antigravity with an argv[0] named agy outside an antigravity-cli tree must be detected as agy, got '$out'"
+    || fail "a sandbox init (comm=exe) whose only CLI evidence is an argv[0] named agy outside an antigravity-cli tree must be detected as agy, got '$out'"
   pass "fm-harness.sh: ancestry detects the antigravity binary and its sandbox init under a spaced path"
 }
 
@@ -380,6 +380,43 @@ test_agy_session_lock_reads_argv0_under_a_spaced_path() {
     wait "$pid" 2>/dev/null
   done
   pass "fm-session-lock-lib.sh: agy under a spaced install path is a live harness"
+}
+
+# The lock anchors on the pid the walk prints. The sandbox init's lifetime is
+# not observed live, so under a visible agy session the walk must print the
+# session, as it did before `exe` was recognized; with no agy parent the init
+# is the only harness there is. Real processes: the walk runs inside a shell
+# whose parent is the init.
+agy_lock_walk_under_init() {  # <install-dir> -> "init=<pid>" then the walked pids
+  # shellcheck disable=SC2016 # The child shells expand these at runtime.
+  local walk='. "$1"; fm_harness_ancestry_pids; :'
+  # shellcheck disable=SC2016
+  local init='echo "init=$$"; "$1" -c "$2" _ "$3"; :'
+  ( exec -a "$1/antigravity" "$1/exe" -c "$init" _ "$(command -v bash)" "$walk" "$ROOT/bin/fm-session-lock-lib.sh" )
+}
+
+test_agy_session_lock_anchors_on_the_session_above_a_sandbox_init() {
+  local dir out session init walked
+  dir=$(agy_spaced_install "$TMP_ROOT/lock-anchor")
+
+  # shellcheck disable=SC2016 # The child shell expands these at runtime.
+  out=$("$dir/antigravity" -c 'echo "session=$$"; ( exec -a "$1/antigravity" "$1/exe" -c "$2" _ "$3" "$4" "$5" ); :' _ \
+    "$dir" 'echo "init=$$"; "$1" -c "$2" _ "$3"; :' "$(command -v bash)" \
+    '. "$1"; fm_harness_ancestry_pids; :' "$ROOT/bin/fm-session-lock-lib.sh")
+  session=$(printf '%s\n' "$out" | sed -n 's/^session=//p')
+  init=$(printf '%s\n' "$out" | sed -n 's/^init=//p')
+  walked=$(printf '%s\n' "$out" | grep -v '=' || true)
+  [ -n "$session" ] && [ -n "$init" ] && [ "$session" != "$init" ] \
+    || fail "fixture must run a sandbox init under a distinct antigravity session, got '$out'"
+  [ "$walked" = "$session" ] \
+    || fail "under a visible antigravity session the lock walk must print the session pid $session, not the sandbox init $init, got '$walked'"
+
+  out=$(agy_lock_walk_under_init "$dir")
+  init=$(printf '%s\n' "$out" | sed -n 's/^init=//p')
+  walked=$(printf '%s\n' "$out" | grep -v '=' || true)
+  [ -n "$init" ] && [ "$walked" = "$init" ] \
+    || fail "a sandbox init with no visible agy parent must itself be the lock anchor ($init), got '$walked'"
+  pass "fm-session-lock-lib.sh: the lock walk anchors on the agy session above a sandbox init, on the init when no agy parent is visible"
 }
 
 # Canned `pane process-info` bodies for the herdr fixtures. The shared
@@ -1093,6 +1130,7 @@ test_agy_classify_reports_unknown_when_the_marker_scrolls_out
 test_agy_tmux_names_the_native_binary_an_agent
 test_agy_session_lock_ancestry_recognizes_antigravity
 test_agy_session_lock_reads_argv0_under_a_spaced_path
+test_agy_session_lock_anchors_on_the_session_above_a_sandbox_init
 test_herdr_done_with_live_registry_stays_live
 test_herdr_registered_status_over_a_shell_only_pane_is_stale_not_live
 test_herdr_shell_first_with_live_registry_stays_live

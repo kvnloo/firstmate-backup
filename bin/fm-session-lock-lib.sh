@@ -612,8 +612,25 @@ _fm_proc_info_fields() {  # <pid>
   return 0
 }
 
-# Walk the current process ancestry (up to 16 hops) and print this session's
-# contiguous verified-harness ancestry, innermost pid first.
+# Print the pid a session whose innermost harness match is <pid> anchors on.
+# FM_PROC_* must describe <pid>. agy's Linux command-sandbox init (`exe`) can
+# sit between a tool command and the agy session; its lifetime is not observed
+# live, so it is not trusted to outlive one command. While the match is such an
+# init and its direct parent is agy too, the parent is the session. An init
+# with no visible agy parent is the only evidence there is and stays the anchor.
+fm_agy_sandbox_session_pid() {  # <pid>
+  local pid=$1 parent
+  while [ "${FM_PROC_COMM##*/}" = exe ] \
+    && fm_agy_process_matches "$FM_PROC_COMM" "${FM_PROC_ARGV0:-${FM_PROC_ARGS%% *}}"; do
+    parent=$FM_PROC_PPID
+    case "$parent" in '' | *[!0-9]*) break ;; esac
+    fm_proc_info "$parent" || break
+    fm_agy_process_matches "$FM_PROC_COMM" "${FM_PROC_ARGV0:-${FM_PROC_ARGS%% *}}" || break
+    pid=$parent
+  done
+  printf '%s\n' "$pid"
+}
+
 #
 # The walk climbs freely until the first harness match, because the caller is
 # normally an ordinary shell several levels below its session. After that first
@@ -639,9 +656,13 @@ fm_harness_ancestry_pids() {
     # that asked for this command (see fm_omp_daemon_worker).
     fm_omp_daemon_worker "$FM_PROC_ARGS" && break
     if fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" "$FM_PROC_ARGV0"; then
+      if [ "$FM_HARNESS_IS_CLAUDE" -ne 1 ]; then
+        fm_agy_sandbox_session_pid "$pid"
+        printed=1
+        break
+      fi
       printf '%s\n' "$pid"
       printed=1
-      [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ] || break
       extending=1
     elif [ "$extending" -eq 1 ]; then
       break
