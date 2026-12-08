@@ -48,7 +48,7 @@ antigravity     /home/<user>/.local/share/mise/installs/antigravity-cli/1.5.6/an
 
 The binary's Linux command sandbox re-executes its jail init through `/proc/self/exe` (the binary carries the `exec /proc/self/exe: %v` error string beside its `jail.Linux` configuration), and the kernel names such a process `exe` while argv[0] keeps the antigravity binary path.
 `exe` is generic, so that name alone does not identify agy.
-One rule, owned by `bin/fm-agy-process-lib.sh` and used by `bin/fm-harness.sh`, `bin/fm-session-lock-lib.sh`, and `bin/fm-agent-process-lib.sh`: process name `agy` or `antigravity` is agy; process name `exe` is agy only when argv[0] has the basename `agy` or sits under a path component named exactly `antigravity-cli`.
+One rule, owned by `bin/fm-agy-process-lib.sh` and used by `bin/fm-harness.sh`, `bin/fm-session-lock-lib.sh`, `bin/fm-agent-process-lib.sh`, and `bin/backends/tmux.sh`: process name `agy` or `antigravity` is agy; process name `exe` is agy only when argv[0] has the basename `agy` or sits under a path component named exactly `antigravity-cli`.
 A bare `exe` with no argv[0] is never agy.
 The session lock does not anchor on an `exe` init while an `agy` or `antigravity` process is its direct parent; it anchors on that parent, the pid it used before `exe` was recognized, and falls back to the init only when no agy parent is visible.
 `tests/fm-agy-harness.test.sh` pins these shapes and the rejection of unrelated `exe` and `antigravityd` processes.
