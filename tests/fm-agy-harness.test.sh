@@ -5,11 +5,9 @@
 # the ones a wrong guess would make dangerous:
 #   1. agy publishes no harness-identity marker of its own (a live 1.2.0 TUI
 #      carries no AGY_* variable; AGENT=1 there is inherited launcher state),
-#      so detection is ancestry alone on the anchored process name `agy`, or
-#      the names `antigravity` / `exe` (its real file name under a mise
-#      install, and its Linux sandbox init) only when argv[0] carries agy CLI
-#      evidence, so the Antigravity IDE, also named `antigravity`, is never
-#      claimed.
+#      so detection is ancestry alone on the anchored process names `agy` and
+#      `antigravity`, plus `exe` (its Linux sandbox init) only when argv[0]
+#      carries agy CLI evidence.
 #   2. The anchored match must never claim unrelated commands containing the
 #      fragment, and a structural agy ancestor now outranks a retained or
 #      inherited CLAUDECODE - tests/fm-harness-precedence.test.sh owns the
@@ -33,7 +31,7 @@
 #   7. Herdr's registry already tracks agy, and exit detection proves the
 #      agent at process level before trusting any registration (the shared
 #      post-#4115 contract in bin/backends/herdr.sh): a registered status plus
-#      a process view naming agy is live and refuses replacement, a registered
+#      a process view naming agy or antigravity is live and refuses replacement, a registered
 #      status over a proven shell-only pane is the explicit stale-agent state,
 #      and nothing short of that shared proof flips an agy pane to agent-free.
 set -u
@@ -120,7 +118,7 @@ agy_harness_under() {  # <argv0> <executable> -> fm-harness.sh verdict
 
 test_agy_ancestry_detects_the_antigravity_binary_and_sandbox_init() {
   local dir out
-  dir=$(agy_spaced_install "$TMP_ROOT/anc-antigravity")
+  dir=$(agy_spaced_install "$TMP_ROOT/anc-antigravity-spaced")
   out=$(agy_harness_under "$dir/antigravity" "$dir/antigravity")
   [ "$out" = agy ] \
     || fail "comm=antigravity under a spaced install path must be detected as agy, got '$out'"
@@ -142,6 +140,24 @@ test_agy_ancestry_detects_the_antigravity_binary_and_sandbox_init() {
 agy_harness_for() {  # <comm> <argv0> [<args-line>] -> fm-harness.sh verdict
   FAKE_PS_COMM=$1 FAKE_ARGV0=$2 FAKE_PS_ARGS=${3:-$2} FAKE_PROC="$AGY_FAKE_PROC" \
     FM_PROC_ROOT_OVERRIDE="$AGY_FAKE_PROC" PATH="$AGY_FAKE_PS_BIN:$PATH" "$HARNESS"
+}
+
+test_agy_ancestry_detects_the_antigravity_command_name() {
+  local fakebin out
+  fakebin=$(fm_fakebin "$TMP_ROOT/anc-antigravity")
+  cat > "$fakebin/ps" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  *"comm="*) printf '%s\n' '/opt/homebrew/Caskroom/antigravity-cli/1.5.20/antigravity'; exit 0 ;;
+  *"args="*) printf '%s\n' 'antigravity --prompt-interactive hello'; exit 0 ;;
+esac
+exit 1
+SH
+  chmod +x "$fakebin/ps"
+  out=$(PATH="$fakebin:$PATH" "$HARNESS")
+  [ "$out" = agy ] \
+    || fail "a natively-named antigravity command must be detected as agy, got '$out'"
+  pass "fm-harness.sh: ancestry detects the antigravity command name"
 }
 
 test_agy_ancestry_rejects_unrelated_mentions() {
@@ -189,14 +205,6 @@ SH
   out=$(agy_harness_for exe /opt/magyk/antigravity-tools/exe)
   [ "$out" != agy ] \
     || fail "an exe whose argv[0] only contains agy fragments must not detect agy, got '$out'"
-
-  out=$(agy_harness_for antigravity /usr/share/antigravity/antigravity)
-  [ "$out" != agy ] \
-    || fail "the Antigravity IDE at /usr/share/antigravity/antigravity must not detect agy, got '$out'"
-
-  out=$(agy_harness_for antigravity /usr/bin/antigravity)
-  [ "$out" != agy ] \
-    || fail "the Antigravity IDE at /usr/bin/antigravity must not detect agy, got '$out'"
   pass "fm-harness.sh: ancestry rejects unrelated agy mentions"
 }
 
@@ -303,28 +311,26 @@ test_agy_tmux_names_the_native_binary_an_agent() {
   got=$(fm_agent_process_classify_name agy)
   [ "$got" = agent ] || fail "tmux liveness must read the agy binary as an agent, got '$got'"
   got=$(fm_agent_process_classify_name antigravity)
-  [ "$got" = other ] || fail "a bare antigravity name with no argv[0] must not read as an agent, got '$got'"
-  got=$(fm_agent_process_classify_name antigravity /home/u/.local/share/mise/installs/antigravity-cli/1.5.6/antigravity)
-  [ "$got" = agent ] || fail "the agy CLI started as antigravity must read as an agent, got '$got'"
+  [ "$got" = agent ] || fail "tmux liveness must read the antigravity binary as an agent, got '$got'"
+  fm_harness_process_matches antigravity '' \
+    || fail "session-lock liveness must accept the antigravity binary"
+  ! fm_harness_process_matches antigravity-helper '' \
+    || fail "session-lock liveness must reject antigravity fragments"
   got=$(fm_agent_process_classify_name exe /home/u/.local/share/mise/installs/antigravity-cli/1.5.6/antigravity)
   [ "$got" = agent ] || fail "agy's sandbox init must read as an agent, got '$got'"
+  got=$(fm_agent_process_classify_name exe)
+  [ "$got" = other ] || fail "a bare exe name with no argv[0] must not read as an agent, got '$got'"
+  got=$(fm_agent_process_classify_name exe /usr/lib/sandbox/exe)
+  [ "$got" = other ] || fail "an unrelated exe must not read as an agent, got '$got'"
   got=$(fm_agent_process_classify_name '' /home/u/.local/share/mise/installs/antigravity-cli/1.5.6/antigravity)
   [ "$got" = agent ] || fail "an argv[0]-only agy CLI path must read as an agent, got '$got'"
-  got=$(fm_agent_process_classify_name '' /usr/share/antigravity/antigravity)
-  [ "$got" = other ] || fail "an argv[0]-only Antigravity IDE path must not read as an agent, got '$got'"
-  got=$(fm_agent_process_classify_name '' /usr/bin/antigravity)
-  [ "$got" = other ] || fail "an argv[0]-only /usr/bin/antigravity must not read as an agent, got '$got'"
-  got=$(fm_agent_process_classify_name antigravity /usr/share/antigravity/antigravity)
-  [ "$got" = other ] || fail "the Antigravity IDE at /usr/share/antigravity must not read as an agent, got '$got'"
-  got=$(fm_agent_process_classify_name antigravity /usr/bin/antigravity)
-  [ "$got" = other ] || fail "the Antigravity IDE at /usr/bin/antigravity must not read as an agent, got '$got'"
   got=$(fm_agent_process_classify_name magyk)
   [ "$got" = other ] || fail "tmux liveness must not read magyk as an agent, got '$got'"
   got=$(fm_agent_process_classify_name antigravityd)
   [ "$got" = other ] || fail "tmux liveness must not read antigravityd as an agent, got '$got'"
   got=$(fm_agent_process_classify_name bash)
   [ "$got" = shell ] || fail "tmux liveness must still read bash as a shell, got '$got'"
-  pass "bin/fm-agent-process-lib.sh: agy and the agy CLI's antigravity/exe are agents, the IDE and fragments are not"
+  pass "bin/fm-agent-process-lib.sh: agy, antigravity, and agy's sandbox exe are agents, unrelated exe and fragments are not"
 }
 
 # The session lock walks the same ancestry with its own matcher, so a primary
@@ -346,14 +352,10 @@ test_agy_session_lock_ancestry_recognizes_antigravity() {
       || fail "session-lock ancestry must not match antigravityd"
     ! fm_harness_process_matches magyk 'magyk --serve' \
       || fail "session-lock ancestry must not match magyk"
-    ! fm_harness_process_matches antigravity '/usr/share/antigravity/antigravity --type=ptyHost' \
-      || fail "session-lock ancestry must not match the Antigravity IDE under /usr/share/antigravity"
-    ! fm_harness_process_matches antigravity /usr/bin/antigravity \
-      || fail "session-lock ancestry must not match the Antigravity IDE at /usr/bin/antigravity"
     ! fm_harness_process_matches node '/usr/share/antigravity-cli/x/tool.js' \
       || fail "session-lock ancestry must not claim any comm under an antigravity-cli directory"
   ) || exit 1
-  pass "fm-session-lock-lib.sh: ancestry recognizes the agy CLI and its sandbox init, never the IDE"
+  pass "fm-session-lock-lib.sh: ancestry recognizes the agy CLI and its sandbox init, never an unrelated exe"
 }
 
 # The session lock reads each live pid itself, so the agy CLI under an install
@@ -1081,6 +1083,7 @@ test_agy_spawn_arms_no_busy_wiring() {
 
 test_agy_ancestry_detects_the_native_command_name
 test_agy_ancestry_detects_the_antigravity_binary_and_sandbox_init
+test_agy_ancestry_detects_the_antigravity_command_name
 test_agy_ancestry_rejects_unrelated_mentions
 test_agy_claims_no_inherited_launcher_marker
 test_agy_control_mechanics_are_the_verified_ones
