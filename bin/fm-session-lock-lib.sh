@@ -631,6 +631,8 @@ fm_agy_sandbox_session_pid() {  # <pid>
   printf '%s\n' "$pid"
 }
 
+# Walk the current process ancestry (up to 16 hops) and print this session's
+# contiguous verified-harness ancestry, innermost pid first.
 #
 # The walk climbs freely until the first harness match, because the caller is
 # normally an ordinary shell several levels below its session. After that first

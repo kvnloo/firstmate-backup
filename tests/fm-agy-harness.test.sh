@@ -366,7 +366,10 @@ test_agy_session_lock_reads_argv0_under_a_spaced_path() {
   for exe in antigravity exe; do
     ( exec -a "$dir/antigravity" "$dir/$exe" -c 'sleep 30; :' ) &
     pid=$!
-    sleep 0.3
+    for _ in $(seq 1 100); do
+      [ "$(ps -o comm= -p "$pid" 2>/dev/null)" = "$exe" ] && break
+      sleep 0.1
+    done
     args=$(ps -o args= -p "$pid" 2>/dev/null)
     case "${args%% *}" in
       */antigravity-cli/*) kill "$pid" 2>/dev/null; fail "fixture args no longer split before the CLI evidence: '$args'" ;;
