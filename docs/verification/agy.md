@@ -156,7 +156,7 @@ The `Generating...` spinner word is deliberately not a signal: it is a free-floa
 No busy phase without the status row was observed live; every captured mid-turn frame carried it.
 `fm_busy_classify` reports `busy agy-regex` on that token, `idle agy-regex` when the pinned idle row replaces it, and `unknown agy-regex` only when neither pinned row is within the last 12 non-blank lines, because a long turn can scroll a marker out of the captured tail.
 `fm_busy_agy_tail_idle` matches `? for shortcuts` anchored at the start of a non-blank tail-12 line, so worker output quoting the phrase mid-line never reads idle, and busy is checked first so a turn quoting it still reads busy.
-Re-verified live on `agy 1.5.22` (2026-12-02, Linux) with `FM_AGY_SIGNALS_LIVE=1 tests/fm-agy-signals-live-e2e.test.sh`: the busy footer matched in flight, the settled composer matched the idle signature, a single Escape cancelled a long turn, and `/quit` stopped the process.
+Re-verified live on `agy 1.6.1` (2026-12-20, Linux) with `FM_AGY_SIGNALS_LIVE=1 tests/fm-agy-signals-live-e2e.test.sh`: the busy footer matched in flight, the settled composer matched the idle signature, a single Escape cancelled a long turn, and `/quit` stopped the process.
 The signature is hardcoded with no environment override, so a stray variable can never change worker-state classification.
 Herdr's own registry agreed throughout: `agent get` reported `agent_status=working` mid-turn and `idle` after, so on Herdr the native verdict carries busy with no new code.
 
