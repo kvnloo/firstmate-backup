@@ -132,7 +132,7 @@ The bare `gemini-3.8-flash` id from this home's previous config is not listed; o
 The listing is a remote fetch (`Fetching available models...`), so the probe runs with stdin detached under the shared hard bound from `bin/fm-timeout-lib.sh` (15 seconds by default, `FM_AGY_MODELS_TIMEOUT`; a non-positive or non-numeric value clamps back to that default); a stalled fetch or a sign-in prompt is cut off and falls through to the unvalidated launch instead of blocking the spawn before any pane exists.
 Print mode (`agy -p "Reply with exactly: AGY_PRINT_PROBE_OK" --model gemini-3.8-flash-low`) returned the exact reply with exit 0 in about 8 seconds, proving the credential path without a pane.
 
-## Busy state: the pinned status row, unknown on absence
+## Busy state: the pinned status rows, unknown when both are absent
 
 Mid-turn the pane rendered the status row and a spinner line at once:
 
@@ -259,7 +259,7 @@ No slash-skill invocation form was verified, so skill invocation stays natural l
 
 ## Refreshing this record
 
-Run the portable suite and the live guard after any agy upgrade, because the process name, marker set, trust dialog text, and rendered busy/interrupt text are all vendor-controlled surfaces that the spawn gate and the busy fallback match verbatim:
+Run the portable suite and the live guard after any agy upgrade, because the process name, marker set, trust dialog text, and rendered busy, idle, and interrupt text are all vendor-controlled surfaces that the spawn gate and the busy fallback match verbatim:
 
 ```
 bin/fm-test-run.sh tests/fm-agy-harness.test.sh

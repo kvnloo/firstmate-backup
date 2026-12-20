@@ -234,8 +234,14 @@
 # the question changed or the PR ended in the other terminal state.
 # A `release` policy waits while the home is away, like `answer --release`, and
 # a later settle-pr applies it. Only github.com PRs supported
-# by the contribution observer qualify. settle-pr reads that observer's durable,
-# validated terminal evidence, never caller-supplied state or a captain answer.
+# by the contribution observer qualify. pr-policy re-arms that observer through
+# bin/fm-contributions.sh arm, and so does `hold`, under the same flag, for a
+# task whose links include a pull request or that already holds a contribution
+# record, because the observer's startup arm leaves it unregistered once every
+# owned PR is final; a failed re-arm prints one diagnostic line and never
+# fails the command.
+# settle-pr reads that observer's durable, validated terminal evidence, never
+# caller-supplied state or a captain answer.
 # It records forge-closed/forge-released reconciliation evidence before changing
 # the task, and retries interrupted settlement without duplicating the record.
 # Successful settlement removes the policy after parent-channel publication.
